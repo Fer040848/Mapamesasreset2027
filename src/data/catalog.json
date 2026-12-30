@@ -1,0 +1,109 @@
+{
+  "currency": "MXN",
+  "serviceFee": 0.15,
+  "tiers": [
+    {
+      "id": "oro",
+      "price": 100000,
+      "credit": 85000,
+      "capacity": 8,
+      "color": "#141414"
+    },
+    {
+      "id": "plata",
+      "price": 75000,
+      "credit": 60000,
+      "capacity": 6,
+      "color": "#eb4b23"
+    },
+    {
+      "id": "bronce",
+      "price": 50000,
+      "credit": 35000,
+      "capacity": 6,
+      "color": "#00a5c3"
+    }
+  ],
+  "tables": [
+    {
+      "id": "B1",
+      "tier": "oro",
+      "row": 1,
+      "position": [
+        1,
+        0,
+        -37.7
+      ]
+    },
+    {
+      "id": "B2",
+      "tier": "oro",
+      "row": 1,
+      "position": [
+        7,
+        0,
+        -37.7
+      ]
+    },
+    {
+      "id": "B3",
+      "tier": "plata",
+      "row": 1,
+      "position": [
+        13,
+        0,
+        -37.7
+      ]
+    },
+    {
+      "id": "B4",
+      "tier": "plata",
+      "row": 2,
+      "position": [
+        4,
+        0,
+        -41.4
+      ]
+    },
+    {
+      "id": "B5",
+      "tier": "plata",
+      "row": 2,
+      "position": [
+        10,
+        0,
+        -41.4
+      ]
+    },
+    {
+      "id": "B6",
+      "tier": "plata",
+      "row": 2,
+      "position": [
+        16,
+        0,
+        -41.4
+      ]
+    },
+    {
+      "id": "B7",
+      "tier": "bronce",
+      "row": 3,
+      "position": [
+        7,
+        0,
+        -45.1
+      ]
+    },
+    {
+      "id": "B8",
+      "tier": "bronce",
+      "row": 3,
+      "position": [
+        13,
+        0,
+        -45.1
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+.sm[data-theme='iluminal'] { --bg: #b9d3a2; --ink: #0a140e; --soft: #22372a; --panel: #eef2e0; --line: rgb(10 20 14 / .34); --accent: #0a140e; --veil: rgb(238 242 224 / .78); --mark: #0a140e; --mark-on: #0a140e; }
+/* Bajo el agua todo cambia de tono junto con la escena. */
+.sm[data-theme='iluminal'].has-selection { --bg: #071710; --ink: #eef2e0; --soft: #cbd8bd; --panel: #071710; --line: rgb(238 242 224 / .32); --accent: #cfe7a6; --veil: rgb(4 20 13 / .8); --mark: #eef2e0; --mark-on: #cfe7a6; }
+.sm[data-theme='iluminal'] .sm-marker > span::before { transition: opacity .4s; opacity: .75; }
+.sm[data-theme='iluminal'].has-selection .sm-marker:not(.is-selected, :hover, :focus-visible) > span { opacity: .9; }

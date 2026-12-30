@@ -1,0 +1,558 @@
+From ceb53a28b92a4dd82779b45375cf5972b49a891f Mon Sep 17 00:00:00 2001
+From: FerchX <contacto@ferchx.com>
+Date: Tue, 29 Dec 2026 13:20:32 -0600
+Subject: [PATCH 1/4] Permitir que el mapa de mesas inicie pagos (solo ese
+ origen y solo /api/pagar)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/pagar.js                |  8 ++++----
+ lib/http.js                 | 24 +++++++++++++++++++++---
+ tests/permiso-mapa.test.mjs | 21 +++++++++++++++++++++
+ 3 files changed, 46 insertions(+), 7 deletions(-)
+ create mode 100644 tests/permiso-mapa.test.mjs
+
+diff --git a/api/pagar.js b/api/pagar.js
+index 6eb7e61..a5b47ce 100644
+--- a/api/pagar.js
++++ b/api/pagar.js
+@@ -4,12 +4,12 @@
+ // Bitso devuelve un enlace universal de su app: la página lo muestra como botón y QR y consulta el estado (no redirige).
+ // FerchX · ferchx.com · IG @ferchx_bhdp
+ import { crearApartado, IDIOMAS, texto } from '../lib/apartado.js';
+-import { fallo, json, leerJson, manejador, revisarPost } from '../lib/http.js';
++import { conPermisoMapa, fallo, json, leerJson, manejador, ORIGENES_MAPA, revisarPost } from '../lib/http.js';
+ import { abrirCheckout, baseDe, guardarCheckout, NOMBRE, proveedores, ventanaMs } from '../lib/pagos.js';
+ import { anotar, nuevoCodigo } from '../lib/reservas.js';
+ 
+-export default manejador(async (request) => {
+-  const rechazo = revisarPost(request);
++export default conPermisoMapa(manejador(async (request) => {
++  const rechazo = revisarPost(request, ORIGENES_MAPA);
+   if (rechazo) return rechazo;
+   const b = await leerJson(request);
+   if (!b) return fallo(400, 'datos_invalidos', { campos: {} });
+@@ -43,4 +43,4 @@ export default manejador(async (request) => {
+     } catch (e2) { console.error('[pagar] liberar', e2); }
+     return fallo(502, 'pago_no_disponible');
+   }
+-});
++}));
+diff --git a/lib/http.js b/lib/http.js
+index d0277df..644964a 100644
+--- a/lib/http.js
++++ b/lib/http.js
+@@ -33,12 +33,13 @@ function origenesDelSitio(request) {
+   return set;
+ }
+ 
+-// Todo POST exige JSON y Origin igual al del sitio. Devuelve una Response de error o null si pasa.
+-export function revisarPost(request) {
++// Todo POST exige JSON y Origin igual al del sitio (o uno de `permitidos`, que solo pasa quien lo necesita). Devuelve una Response
++// de error o null si pasa.
++export function revisarPost(request, permitidos = []) {
+   if (request.method !== 'POST') return fallo(405, 'metodo_no_permitido');
+   const tipo = (request.headers.get('content-type') || '').toLowerCase();
+   const origen = request.headers.get('origin');
+-  if (!tipo.startsWith('application/json') || !origen || !origenesDelSitio(request).has(origen)) return fallo(403, 'origen_invalido');
++  if (!tipo.startsWith('application/json') || !origen || !(origenesDelSitio(request).has(origen) || permitidos.includes(origen))) return fallo(403, 'origen_invalido');
+   return null;
+ }
+ 
+@@ -69,3 +70,20 @@ export function manejador(fn) {
+     },
+   };
+ }
++
++// Mapas de mesas publicados fuera de este sitio que pueden iniciar un pago. Lista cerrada: sin comodines.
++export const ORIGENES_MAPA = ['https://reset-mapa-mesas.vercel.app'];
++
++// Permiso de navegador (CORS) para esos orígenes, sin cookies. Los demás reciben la misma respuesta de siempre, sin permiso.
++export function conPermisoMapa(manejar) {
++  return {
++    async fetch(request) {
++      const origen = request.headers.get('origin'), pasa = ORIGENES_MAPA.includes(origen);
++      const res = pasa && request.method === 'OPTIONS'
++        ? new Response(null, { status: 204, headers: { 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' } })
++        : await manejar.fetch(request);
++      if (pasa) { res.headers.set('Access-Control-Allow-Origin', origen); res.headers.append('Vary', 'Origin'); }
++      return res;
++    },
++  };
++}
+diff --git a/tests/permiso-mapa.test.mjs b/tests/permiso-mapa.test.mjs
+new file mode 100644
+index 0000000..1ae149c
+--- /dev/null
++++ b/tests/permiso-mapa.test.mjs
+@@ -0,0 +1,21 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import pagar from '../api/pagar.js';
++import reservas from '../api/reservas.js';
++import { ORIGENES_MAPA } from '../lib/http.js';
++
++const MAPA = ORIGENES_MAPA[0];
++const pedir = (h, origen, metodo = 'POST', ruta = 'pagar') => h.fetch(new Request(`https://reset.ferchx.com/api/${ruta}`, { method: metodo, headers: { origin: origen, 'content-type': 'application/json' }, body: metodo === 'POST' ? '{"mesa":"B8","proveedor":"x"}' : undefined }));
++
++test('el mapa de mesas puede iniciar un pago', async () => {
++  const pre = await pedir(pagar, MAPA, 'OPTIONS'); assert.equal(pre.status, 204); assert.equal(pre.headers.get('access-control-allow-origin'), MAPA);
++  const r = await pedir(pagar, MAPA); assert.equal(r.status, 400); assert.equal((await r.json()).error, 'proveedor_no_disponible'); assert.equal(r.headers.get('access-control-allow-origin'), MAPA);
++});
++test('cualquier otro origen sigue bloqueado', async () => {
++  for (const o of ['https://otro.example', 'https://reset-mapa-mesas.vercel.app.otro.example', 'http://reset-mapa-mesas.vercel.app']) {
++    const r = await pedir(pagar, o); assert.equal(r.status, 403); assert.equal(r.headers.get('access-control-allow-origin'), null);
++    assert.equal((await pedir(pagar, o, 'OPTIONS')).status, 405);
++  }
++});
++test('el propio sitio sigue igual', async () => { const r = await pedir(pagar, 'https://reset.ferchx.com'); assert.equal(r.status, 400); assert.equal(r.headers.get('access-control-allow-origin'), null); });
++test('el permiso no abre las demás rutas', async () => { assert.equal((await pedir(reservas, MAPA, 'POST', 'reservas')).status, 403); });
+-- 
+2.49.0.windows.1
+
+
+From 40d8c294bc6bae3ef83395018fa93d789592b0f5 Mon Sep 17 00:00:00 2001
+From: FerchX <contacto@ferchx.com>
+Date: Tue, 29 Dec 2026 13:56:18 -0600
+Subject: [PATCH 2/4] =?UTF-8?q?Stripe:=20montos=20con=20formato=20mexicano?=
+ =?UTF-8?q?=20y=20equivalente=20en=20d=C3=B3lares=20desde=20el=20mapa=20de?=
+ =?UTF-8?q?=20mesas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/pagar.js                |  9 ++++++-
+ lib/pagos.js                |  4 ++--
+ lib/stripe.js               |  9 +++++--
+ tests/dolares-mapa.test.mjs | 48 +++++++++++++++++++++++++++++++++++++
+ 4 files changed, 65 insertions(+), 5 deletions(-)
+ create mode 100644 tests/dolares-mapa.test.mjs
+
+diff --git a/api/pagar.js b/api/pagar.js
+index a5b47ce..00ec5b6 100644
+--- a/api/pagar.js
++++ b/api/pagar.js
+@@ -6,8 +6,14 @@
+ import { crearApartado, IDIOMAS, texto } from '../lib/apartado.js';
+ import { conPermisoMapa, fallo, json, leerJson, manejador, ORIGENES_MAPA, revisarPost } from '../lib/http.js';
+ import { abrirCheckout, baseDe, guardarCheckout, NOMBRE, proveedores, ventanaMs } from '../lib/pagos.js';
++import divisas from './divisas.js';
+ import { anotar, nuevoCodigo } from '../lib/reservas.js';
+ 
++/** Dólares por peso, el mismo dato de /api/divisas; null si falla (el pago sigue, solo en pesos). */
++async function dolar() {
++  try { return Number((await (await divisas.fetch(new Request('https://reset.ferchx.com/api/divisas'))).json()).tasas?.USD) || null; } catch { return null; }
++}
++
+ export default conPermisoMapa(manejador(async (request) => {
+   const rechazo = revisarPost(request, ORIGENES_MAPA);
+   if (rechazo) return rechazo;
+@@ -29,7 +35,8 @@ export default conPermisoMapa(manejador(async (request) => {
+   const { r, store } = a;
+   try {
+     const ahora = store.ahora();
+-    const c = await abrirCheckout({ prov, r, base, ruta, lang, ahora, ventana });
++    const usd = ORIGENES_MAPA.includes(request.headers.get('origin')) ? await dolar() : null;   // el mapa de mesas muestra pesos y dólares
++    const c = await abrirCheckout({ prov, r, base, ruta, lang, ahora, ventana, usd });
+     // El id del checkout sirve para revisar el pago desde la página sin parámetros de regreso (Bitso no los manda).
+     try { await guardarCheckout(store, r.codigo, c.id); } catch (e) { console.error('[pagar] guardar checkout', String(e?.message ?? e).slice(0, 120)); }
+     return json(201, { ok: true, codigo: r.codigo, mesa: r.mesa, expira: r.expira, url: c.url, proveedor: prov });
+diff --git a/lib/pagos.js b/lib/pagos.js
+index 950313e..afdb3c5 100644
+--- a/lib/pagos.js
++++ b/lib/pagos.js
+@@ -44,8 +44,8 @@ export function baseDe(request) {
+ }
+ 
+ /** Abre el checkout del proveedor por el total del pedido (mesa o boletos). Devuelve { id, url }. */
+-export async function abrirCheckout({ prov, r, base, ruta, lang, ahora, ventana }) {
+-  if (prov === 'stripe') return crearSesion({ clave: process.env.STRIPE_SECRET_KEY, r, base, ruta, lang, ahoraS: Math.floor(ahora / 1000), ventanaS: Math.floor(ventana / 1000) });
++export async function abrirCheckout({ prov, r, base, ruta, lang, ahora, ventana, usd = null }) {
++  if (prov === 'stripe') return crearSesion({ usd, clave: process.env.STRIPE_SECRET_KEY, r, base, ruta, lang, ahoraS: Math.floor(ahora / 1000), ventanaS: Math.floor(ventana / 1000) });
+   if (prov === 'mercadopago') return crearPreferencia({ token: process.env.MERCADOPAGO_ACCESS_TOKEN, r, base, ruta, lang, ahora, pagoMs: ventana });
+   if (prov === 'bitso') return crearIntento({ r, base, ruta, ventanaMs: ventana });
+   return { id: `sim_${r.codigo}`, url: `${base}/api/pago-simulado?codigo=${r.codigo}&lang=${lang}` };
+diff --git a/lib/stripe.js b/lib/stripe.js
+index 8350af0..cb0b171 100644
+--- a/lib/stripe.js
++++ b/lib/stripe.js
+@@ -22,9 +22,9 @@ export function lineas(r, lang) {
+   return l;
+ }
+ 
+-export async function crearSesion({ clave, r, base, ruta, lang, ahoraS, ventanaS = 31 * 60, fetch: pedir = globalThis.fetch }) {
++export async function crearSesion({ clave, r, base, ruta, lang, ahoraS, ventanaS = 31 * 60, usd = null, fetch: pedir = globalThis.fetch }) {
+   const f = new URLSearchParams({
+-    mode: 'payment', locale: { es: 'es', fr: 'fr', it: 'it', de: 'de', pt: 'pt-BR', zh: 'zh' }[lang] || 'en', submit_type: 'pay',
++    mode: 'payment', locale: { es: 'es-419', fr: 'fr', it: 'it', de: 'de', pt: 'pt-BR', zh: 'zh' }[lang] || 'en', submit_type: 'pay',
+     client_reference_id: r.codigo, customer_email: r.email,
+     success_url: `${base}${ruta}?pago=stripe&codigo=${r.codigo}${r.llave ? `&k=${r.llave}` : ''}&session_id={CHECKOUT_SESSION_ID}`,
+     cancel_url: `${base}${ruta}?pago=cancelado&codigo=${r.codigo}`,
+@@ -46,6 +46,11 @@ export async function crearSesion({ clave, r, base, ruta, lang, ahoraS, ventanaS
+     f.set(`line_items[${i}][price_data][unit_amount]`, String(l.centavos));
+     f.set(`line_items[${i}][price_data][product_data][name]`, l.nombre.slice(0, 250));
+   });
++  if (usd > 0) {   // equivalente en dólares, solo informativo: el importe del cobro son las líneas en MXN
++    const total = lineas(r, lang).reduce((s, l) => s + l.centavos * l.cantidad, 0) / 100, n = (x) => Math.round(x).toLocaleString('en-US');
++    f.set('custom_text[submit][message]', lang === 'es' ? `Total: $${n(total)} MXN, aproximadamente US$${n(total * usd)}. El monto en dólares es de referencia.`
++      : `Total: MX$${n(total)}, approximately US$${n(total * usd)}. The US dollar amount is for reference.`);
++  }
+   const enviar = (llave) => pedir(`${API_STRIPE}/checkout/sessions`, {
+     method: 'POST', body: f,
+     headers: { authorization: `Bearer ${clave}`, 'content-type': 'application/x-www-form-urlencoded', 'stripe-version': VERSION_MARCA, 'idempotency-key': llave },
+diff --git a/tests/dolares-mapa.test.mjs b/tests/dolares-mapa.test.mjs
+new file mode 100644
+index 0000000..cf76f82
+--- /dev/null
++++ b/tests/dolares-mapa.test.mjs
+@@ -0,0 +1,48 @@
++// El mapa de mesas muestra pesos y dólares también en Stripe; el cobro siempre va en MXN.
++// FerchX · ferchx.com · IG @ferchx_bhdp
++import { test, beforeEach, afterEach } from 'node:test';
++import assert from 'node:assert/strict';
++import pagar from '../api/pagar.js';
++import { _olvidar } from '../api/divisas.js';
++import { crearStoreMemoria, usarStore } from '../lib/store.js';
++import { ORIGENES_MAPA } from '../lib/http.js';
++
++const real = globalThis.fetch;
++let stripe, cambio;
++beforeEach(() => {
++  usarStore(crearStoreMemoria({ reloj: () => Date.parse('2026-12-01T12:00:00Z') }));
++  _olvidar();
++  process.env.STRIPE_SECRET_KEY = 'sk_test_abcdefghijklmnop';
++  process.env.STRIPE_WEBHOOK_SECRET = 'whsec_prueba_1234567890';
++  stripe = null; cambio = 0.05;
++  globalThis.fetch = async (url, init) => {
++    if (String(url).includes('frankfurter')) {
++      if (!cambio) throw new Error('caído');
++      return Response.json({ date: '2026-12-01', rates: { USD: cambio } });
++    }
++    stripe = new URLSearchParams(init.body.toString());
++    return Response.json({ id: 'cs_test_a1b2c3d4e5f6', url: 'https://checkout.stripe.com/c/pay/x' });
++  };
++});
++afterEach(() => { globalThis.fetch = real; });
++const abrir = (origin) => pagar.fetch(new Request('https://reset.ferchx.com/api/pagar', {
++  method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-forwarded-for': '10.0.0.1' },
++  body: JSON.stringify({ mesa: 'B8', proveedor: 'stripe', nombre: 'Ana Pérez', email: 'ana@example.com', telefono: '+52 984 123 4567', personas: 6, extra_vip: 0, idioma: 'es', acepto: true }),
++}));
++
++test('desde el mapa, Stripe muestra pesos y dólares y cobra en pesos', async () => {
++  assert.equal((await abrir(ORIGENES_MAPA[0])).status, 201);
++  assert.equal(stripe.get('custom_text[submit][message]'), 'Total: $57,500 MXN, aproximadamente US$2,875. El monto en dólares es de referencia.');
++  assert.equal(stripe.get('locale'), 'es-419');
++  assert.equal(stripe.get('line_items[0][price_data][currency]'), 'mxn');
++  assert.equal(stripe.get('line_items[0][price_data][unit_amount]'), '5000000');
++});
++test('sin tipo de cambio el pago abre igual, solo en pesos', async () => {
++  cambio = 0;
++  assert.equal((await abrir(ORIGENES_MAPA[0])).status, 201);
++  assert.equal(stripe.has('custom_text[submit][message]'), false);
++});
++test('desde el propio sitio no cambia el texto', async () => {
++  assert.equal((await abrir('https://reset.ferchx.com')).status, 201);
++  assert.equal(stripe.has('custom_text[submit][message]'), false);
++});
+-- 
+2.49.0.windows.1
+
+
+From eb5f66a85ed9fef24f2d4b3b806aa1110e050fd2 Mon Sep 17 00:00:00 2001
+From: FerchX <contacto@ferchx.com>
+Date: Tue, 29 Dec 2026 15:43:57 -0600
+Subject: [PATCH 3/4] Cloudflare: Worker con la misma API, cabeceras y permiso
+ para el mapa en pages.dev
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .gitignore                |  2 ++
+ .vercelignore             |  3 +++
+ cloudflare/_headers       | 14 +++++++++++
+ cloudflare/worker.mjs     | 52 +++++++++++++++++++++++++++++++++++++++
+ lib/http.js               |  2 +-
+ tests/cloudflare.test.mjs | 36 +++++++++++++++++++++++++++
+ wrangler.jsonc            | 14 +++++++++++
+ 7 files changed, 122 insertions(+), 1 deletion(-)
+ create mode 100644 cloudflare/_headers
+ create mode 100644 cloudflare/worker.mjs
+ create mode 100644 tests/cloudflare.test.mjs
+ create mode 100644 wrangler.jsonc
+
+diff --git a/.gitignore b/.gitignore
+index 0e8fcaf..2dc49cf 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -6,3 +6,5 @@ node_modules/
+ !.env.local.example
+ .scratch/
+ __pycache__/
++.wrangler/
++.dev.vars*
+diff --git a/.vercelignore b/.vercelignore
+index 13b278c..2a08985 100644
+--- a/.vercelignore
++++ b/.vercelignore
+@@ -7,3 +7,6 @@ __pycache__
+ /*.py
+ /SPEC.md
+ /docs
++/dist/_headers
++/cloudflare
++/wrangler.jsonc
+diff --git a/cloudflare/_headers b/cloudflare/_headers
+new file mode 100644
+index 0000000..7effc97
+--- /dev/null
++++ b/cloudflare/_headers
+@@ -0,0 +1,14 @@
++/*
++  X-Content-Type-Options: nosniff
++  Referrer-Policy: strict-origin-when-cross-origin
++  X-Frame-Options: DENY
++  Permissions-Policy: camera=(), microphone=(), geolocation=()
++/admin*
++  Cache-Control: no-store
++  X-Robots-Tag: noindex, nofollow
++/3d/*
++  Cache-Control: public, max-age=86400
++/img/*
++  Cache-Control: public, max-age=86400
++/vendor/*
++  Cache-Control: public, max-age=86400
+diff --git a/cloudflare/worker.mjs b/cloudflare/worker.mjs
+new file mode 100644
+index 0000000..6886b65
+--- /dev/null
++++ b/cloudflare/worker.mjs
+@@ -0,0 +1,52 @@
++// RESET 2027 en Cloudflare Workers. Los archivos de dist/ los sirve Cloudflare directo; este código solo corre en /api/* y usa los
++// mismos manejadores que en Vercel (api/*.js). Hace lo que antes hacían los rewrites y headers de vercel.json.
++// FerchX · ferchx.com · IG @ferchx_bhdp
++import admin from '../api/admin.js';
++import boleto from '../api/boleto.js';
++import boletos from '../api/boletos.js';
++import divisas from '../api/divisas.js';
++import juego from '../api/juego.js';
++import mesas from '../api/mesas.js';
++import pagar from '../api/pagar.js';
++import pagoEstado from '../api/pago-estado.js';
++import reservas from '../api/reservas.js';
++import webhooks from '../api/webhooks.js';
++import { fallo } from '../lib/http.js';
++import { usarStore } from '../lib/store.js';
++
++// El pago simulado no se publica.
++const RUTAS = { boleto, boletos, divisas, mesas, pagar, 'pago-estado': pagoEstado, reservas };
++const GRUPOS = { admin, juego, webhooks };   // /api/<grupo>/<ruta>
++
++/** Manejador de una ruta de la API, o null. */
++export function manejadorDe(ruta) {
++  const s = ruta.replace(/^\/api\//, '').replace(/\/+$/, '').split('/');
++  if (s.length === 1 && Object.hasOwn(RUTAS, s[0])) return RUTAS[s[0]];
++  if (s.length === 2 && Object.hasOwn(GRUPOS, s[0]) && /^[\w-]+$/.test(s[1])) return GRUPOS[s[0]];
++  return null;
++}
++
++/** La IP la pone Cloudflare: lo que mande el visitante en x-forwarded-* se ignora (de ahí salen los límites de intentos y el origen). */
++export function normalizar(request) {
++  const url = new URL(request.url), s = url.pathname.replace(/\/+$/, '').split('/');
++  if (s.length === 4) url.searchParams.set('ruta', s[3]);
++  const r = new Request(url, request);
++  for (const c of ['x-forwarded-host', 'x-forwarded-proto', 'x-real-ip']) r.headers.delete(c);
++  r.headers.set('x-forwarded-for', request.headers.get('cf-connecting-ip') || 'desconocida');
++  return r;
++}
++
++export default {
++  async fetch(request, env) {
++    const url = new URL(request.url);
++    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
++    // Sin base de datos la API responde 503: nunca memoria, que mostraría como libres mesas ya vendidas.
++    if (!(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN)) usarStore(null);
++    const m = manejadorDe(url.pathname);
++    const res = m ? await m.fetch(normalizar(request)) : fallo(404, 'no_encontrado');
++    const h = new Headers(res.headers);
++    h.set('Cache-Control', 'no-store'); h.set('X-Robots-Tag', 'noindex'); h.set('X-Content-Type-Options', 'nosniff');
++    h.set('X-Frame-Options', 'DENY'); h.set('Referrer-Policy', 'strict-origin-when-cross-origin'); h.delete('vercel-cdn-cache-control');
++    return new Response(res.body, { status: res.status, headers: h });
++  },
++};
+diff --git a/lib/http.js b/lib/http.js
+index 644964a..df18b18 100644
+--- a/lib/http.js
++++ b/lib/http.js
+@@ -72,7 +72,7 @@ export function manejador(fn) {
+ }
+ 
+ // Mapas de mesas publicados fuera de este sitio que pueden iniciar un pago. Lista cerrada: sin comodines.
+-export const ORIGENES_MAPA = ['https://reset-mapa-mesas.vercel.app'];
++export const ORIGENES_MAPA = ['https://reset-mapa-mesas.pages.dev', 'https://reset-mapa-mesas.vercel.app'];
+ 
+ // Permiso de navegador (CORS) para esos orígenes, sin cookies. Los demás reciben la misma respuesta de siempre, sin permiso.
+ export function conPermisoMapa(manejar) {
+diff --git a/tests/cloudflare.test.mjs b/tests/cloudflare.test.mjs
+new file mode 100644
+index 0000000..72643be
+--- /dev/null
++++ b/tests/cloudflare.test.mjs
+@@ -0,0 +1,36 @@
++// El Worker de Cloudflare atiende las mismas rutas que vercel.json y no se cree la IP ni el host que mande el visitante.
++// FerchX · ferchx.com · IG @ferchx_bhdp
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import worker, { manejadorDe, normalizar } from '../cloudflare/worker.mjs';
++import { ORIGENES_MAPA } from '../lib/http.js';
++import { usarStore } from '../lib/store.js';
++
++const U = 'https://reset.ferchx.com';
++const pedir = (ruta, init) => worker.fetch(new Request(U + ruta, init), { ASSETS: { fetch: async () => new Response('archivo') } });
++
++test('atiende todas las rutas públicas y agrupadas, y nada más', () => {
++  for (const r of ['mesas', 'pagar', 'reservas', 'boletos', 'boleto', 'divisas', 'pago-estado', 'admin/login', 'admin/accion', 'juego/ranking', 'webhooks/stripe', 'webhooks/mercadopago']) assert.ok(manejadorDe(`/api/${r}`), r);
++  for (const r of ['pago-simulado', 'nada', 'admin', 'admin/a/b', 'constructor', '__proto__/x']) assert.equal(manejadorDe(`/api/${r}`), null, r);
++});
++test('la IP es la de Cloudflare y se ignoran las cabeceras x-forwarded del visitante', () => {
++  const r = normalizar(new Request(`${U}/api/webhooks/mercadopago?data.id=5&ruta=bitso`, { headers: { 'x-forwarded-for': '1.1.1.1', 'x-forwarded-host': 'otro.example', 'cf-connecting-ip': '9.9.9.9' } }));
++  assert.equal(r.headers.get('x-forwarded-for'), '9.9.9.9');
++  assert.equal(r.headers.get('x-forwarded-host'), null);
++  const q = new URL(r.url).searchParams; assert.equal(q.get('ruta'), 'mercadopago'); assert.equal(q.get('data.id'), '5');
++});
++test('un origen ajeno no pasa aunque mande x-forwarded-host', async () => {
++  const r = await pedir('/api/pagar', { method: 'POST', body: '{}', headers: { origin: 'https://otro.example', 'x-forwarded-host': 'otro.example', 'content-type': 'application/json' } });
++  assert.equal(r.status, 403);
++});
++test('sin base de datos responde 503, no mesas libres', async () => {
++  const antes = [process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN]; delete process.env.KV_REST_API_URL; delete process.env.KV_REST_API_TOKEN;
++  const r = await pedir('/api/mesas'); assert.equal(r.status, 503); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.equal(r.headers.get('x-frame-options'), 'DENY');
++  usarStore(undefined); if (antes[0]) [process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN] = antes;
++});
++test('el mapa en Cloudflare puede iniciar un pago', async () => {
++  assert.ok(ORIGENES_MAPA.includes('https://reset-mapa-mesas.pages.dev'));
++  const r = await pedir('/api/pagar', { method: 'OPTIONS', headers: { origin: 'https://reset-mapa-mesas.pages.dev' } });
++  assert.equal(r.status, 204); assert.equal(r.headers.get('access-control-allow-origin'), 'https://reset-mapa-mesas.pages.dev');
++});
++test('lo que no es API sale de los archivos', async () => { assert.equal(await (await pedir('/es/')).text(), 'archivo'); });
+diff --git a/wrangler.jsonc b/wrangler.jsonc
+new file mode 100644
+index 0000000..8065c54
+--- /dev/null
++++ b/wrangler.jsonc
+@@ -0,0 +1,14 @@
++{
++  // reset.ferchx.com en Cloudflare Workers (cuenta de FerchX; así wrangler nunca escribe en otra).
++  "name": "reset-publico",
++  "account_id": "aa8ba7475fc88c84ba75adb1971545e8",
++  "main": "cloudflare/worker.mjs",
++  "compatibility_date": "2026-12-01",
++  "compatibility_flags": ["nodejs_compat"],
++  "workers_dev": true,
++  "preview_urls": false,
++  "observability": { "enabled": true },
++  "assets": { "directory": "dist", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "run_worker_first": ["/api/*"] }
++  // Secretos (los pone Fernando): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ADMIN_PASS_HASH, ADMIN_SECRET, KV_REST_API_URL,
++  // KV_REST_API_TOKEN, RESEND_API_KEY, CORREO_REMITENTE
++}
+-- 
+2.49.0.windows.1
+
+
+From ce3371807f3f814a3a6f2ee46243ad71cc15e159 Mon Sep 17 00:00:00 2001
+From: FerchX <contacto@ferchx.com>
+Date: Tue, 29 Dec 2026 15:47:26 -0600
+Subject: [PATCH 4/4] Cloudflare: paso de llaves sin mostrarlas
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ cloudflare/_headers         |  4 +++
+ cloudflare/pasar-llaves.mjs | 64 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+)
+ create mode 100644 cloudflare/pasar-llaves.mjs
+
+diff --git a/cloudflare/_headers b/cloudflare/_headers
+index 7effc97..23f5a14 100644
+--- a/cloudflare/_headers
++++ b/cloudflare/_headers
+@@ -12,3 +12,7 @@
+   Cache-Control: public, max-age=86400
+ /vendor/*
+   Cache-Control: public, max-age=86400
++/llms.txt
++  Content-Type: text/plain; charset=utf-8
++/robots.txt
++  Content-Type: text/plain; charset=utf-8
+diff --git a/cloudflare/pasar-llaves.mjs b/cloudflare/pasar-llaves.mjs
+new file mode 100644
+index 0000000..c3933d1
+--- /dev/null
++++ b/cloudflare/pasar-llaves.mjs
+@@ -0,0 +1,64 @@
++// Pasa las llaves de RESET 2027 a Cloudflare sin mostrarlas. Lo corre Fernando: node cloudflare/pasar-llaves.mjs
++// Trae de Vercel la base de datos y el correo; pide las que Vercel no deja leer (Stripe y la contraseña del panel). Nada se guarda en disco.
++// Con --ensayo no sube nada. FerchX · ferchx.com · IG @ferchx_bhdp
++import { spawnSync } from 'node:child_process';
++import { createHash, randomBytes } from 'node:crypto';
++import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
++import { dirname, join } from 'node:path';
++import { createInterface } from 'node:readline';
++import { fileURLToPath } from 'node:url';
++
++const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..'), ENSAYO = process.argv.includes('--ensayo');
++const env = { ...process.env, WRANGLER_HIDE_BANNER: 'true' };
++delete env.CLOUDFLARE_API_TOKEN;   // esa llave es de otra cuenta (Wine Art); aquí manda la sesión de FerchX
++const DE_VERCEL = ['KV_REST_API_URL', 'KV_REST_API_TOKEN', 'RESEND_API_KEY', 'CORREO_REMITENTE'];
++
++export function leerEnv(texto) {
++  const r = {};
++  for (const l of texto.split(/\r?\n/)) { const m = /^([A-Z0-9_]+)=(.*)$/.exec(l.trim()); if (m) r[m[1]] = m[2].replace(/^"(.*)"$/, '$1').replace(/\\n$/, ''); }
++  return r;
++}
++
++function deVercel() {
++  const dir = mkdtempSync(join(RAIZ, '.scratch', 'llaves-')), archivo = join(dir, 'env');
++  try {
++    const p = spawnSync(`vercel env pull "${archivo}" --environment=production --yes --scope fer040848s-projects`, { cwd: RAIZ, env, shell: true, encoding: 'utf8' });
++    if (p.status !== 0) throw new Error('Vercel no entregó las llaves. Revisa tu sesión con: vercel login');
++    const todas = leerEnv(readFileSync(archivo, 'utf8')), r = {};
++    for (const k of DE_VERCEL) { if (!todas[k]) throw new Error(`Falta ${k} en Vercel.`); r[k] = todas[k]; }
++    return r;
++  } finally { rmSync(dir, { recursive: true, force: true }); }
++}
++
++const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) }), lineas = rl[Symbol.asyncIterator]();
++rl._writeToOutput = () => {};   // no se ve lo que escribes
++rl.on('SIGINT', () => { console.log('\nCancelado, no se guardó nada.'); process.exit(1); });
++
++async function preguntar(texto, valida, aviso) {
++  for (;;) {
++    process.stdout.write(texto);
++    const { value, done } = await lineas.next(); process.stdout.write('\n');
++    if (done) throw new Error('Cancelado, no se guardó nada.');
++    if (await valida(value.trim())) return value.trim();
++    console.log(`  ${aviso}`);
++  }
++}
++
++const stripeResponde = async (k) => /^(sk|rk)_live_[A-Za-z0-9]{10,}$/.test(k)
++  && (await fetch('https://api.stripe.com/v1/checkout/sessions?limit=1', { headers: { authorization: `Bearer ${k}` } })).ok;
++
++async function principal() {
++  console.log('\nRESET 2027: pasar llaves a Cloudflare\nPega cada dato y presiona Enter. No se verá en pantalla: es normal.\n');
++  const llaves = ENSAYO ? {} : deVercel();
++  if (!ENSAYO) console.log('Listo: base de datos y correo.\n');
++  llaves.STRIPE_SECRET_KEY = await preguntar('1 de 3. Llave secreta de Stripe (empieza con sk_live_ o rk_live_): ', ENSAYO ? (v) => v : stripeResponde, 'Stripe no la aceptó. Cópiala de nuevo completa.');
++  llaves.STRIPE_WEBHOOK_SECRET = await preguntar('2 de 3. Secreto del aviso de pagos (empieza con whsec_): ', (v) => ENSAYO || /^whsec_[A-Za-z0-9+/=]{10,}$/.test(v), 'Debe empezar con whsec_.');
++  const clave = await preguntar('3 de 3. Contraseña para entrar a /admin: ', (v) => v.length >= 8, 'Usa 8 letras o más.');
++  llaves.ADMIN_PASS_HASH = createHash('sha256').update(clave).digest('hex');
++  llaves.ADMIN_SECRET = randomBytes(32).toString('hex');
++  if (ENSAYO) { console.log('Ensayo terminado, no se subió nada:', Object.keys(llaves).join(', ')); return; }
++  const p = spawnSync('wrangler secret bulk', { cwd: RAIZ, env, shell: true, encoding: 'utf8', input: JSON.stringify(llaves) });
++  if (p.status !== 0) throw new Error('Cloudflare no guardó las llaves. Avísale a Claude; no pegues aquí ninguna llave.');
++  console.log(`\nListo: ${Object.keys(llaves).length} llaves guardadas en Cloudflare. Ya puedes cerrar esta ventana.\n`);
++}
++principal().catch((e) => { console.error(`\n${e.message}\n`); process.exitCode = 1; }).finally(() => rl.close());
+-- 
+2.49.0.windows.1
+

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesas · RESET 2027 (DEMO)</title>
+<link rel="stylesheet" href="../entrega/mapa-mesas/mapa-mesas.css">
+<style>body { margin: 0; }</style>
+</head>
+<body>
+<div id="mapa" style="height: 100svh"></div>
+<script type="module">
+  import { createSeatMap } from '../entrega/mapa-mesas/mapa-mesas.js';
+  createSeatMap(document.querySelector('#mapa'), {
+    theme: 'iluminal', locale: 'es', assetsBase: '../entrega/mapa-mesas/',
+    states: { B1: 'sold', B5: 'held' },   // DEMO
+    onReserve: ({ tableId }) => {
+      const text = encodeURIComponent(`Hola, quiero reservar la mesa ${tableId} de RESET 2027.`);
+      alert(`DEMO. Aquí se abriría: https://wa.me/{{POR_CONFIRMAR}}?text=${text}`);
+    },
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+.sm[data-theme='ultra'] { --bg: #070605; --panel: #0d0f0b; --ink: #f6f1e6; --soft: #d9d2c3; --accent: #ffc98a; --mark: #fffaf0; --mark-on: #ffc98a; --veil: rgb(9 9 6 / .82); }
+.sm[data-theme='ultra'] .sm-scene { cursor: grab; }
+.sm[data-theme='ultra'] .sm-scene.is-dragging { cursor: grabbing; }
+.u-pano { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .7s, visibility 0s .7s; }
+.u-orbit { transition: transform 1s cubic-bezier(.6, 0, .3, 1); }
+.is-seated .u-pano { opacity: 1; visibility: visible; transition: opacity .7s; }
+.is-seated .u-orbit { transform: scale(1.35); }
+.is-switching .u-pano { opacity: 0; transition: opacity .25s; }
+.u-hint { pointer-events: none; }
+@media (max-width: 820px) { .is-seated .u-hint, .is-seated .u-booth, .u-tools { display: none; } }

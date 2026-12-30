@@ -1,0 +1,19 @@
+.sm[data-theme='recorrido'] { --bg: #0b130e; --panel: #0c1610; --accent: #ffd19a; --mark-on: #ffd19a; --veil: rgb(8 16 11 / .84); }
+.r-far .sm-marker { pointer-events: none; } .r-far .sm-marker > span { opacity: 0; pointer-events: none; }
+.r-seated .sm-marker:not(.is-selected) > span { opacity: 0; pointer-events: none; }
+.sm[data-theme='recorrido'] .sm-label { transition: opacity .4s; }
+/* El camino: una línea sobre la escena, con las paradas escritas debajo. */
+.r-walk { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 30px; padding: 74px calc(var(--panel-w) + var(--fold)) 24px var(--gap); background: linear-gradient(transparent, rgb(8 16 11 / .9) 52%); touch-action: none; }
+.r-play { flex: none; min-width: 4.6em; font-weight: 600 !important; }
+.r-track { position: relative; flex: 1; height: 58px; margin: 0 30px; }
+.r-track::before, .r-track i { content: ''; position: absolute; left: 0; right: 0; top: 13px; height: 2px; background: rgb(238 242 224 / .45); }
+.r-track i { background: #ffd19a; transform-origin: left; transform: scaleX(0); }
+.r-track input { position: absolute; z-index: 1; inset: 0 -13px auto; width: calc(100% + 26px); height: 28px; margin: 0; background: none; appearance: none; cursor: pointer; }
+.r-track input::-webkit-slider-thumb { appearance: none; width: 26px; height: 26px; border-radius: 50%; border: 0; background: radial-gradient(circle, #fff3dd 22%, rgb(255 190 110 / .55) 40%, transparent 70%); }
+.r-track input::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; border: 0; background: radial-gradient(circle, #fff3dd 22%, rgb(255 190 110 / .55) 40%, transparent 70%); }
+.r-stops button { position: absolute; top: 28px; min-height: 30px; transform: translateX(-50%); white-space: nowrap; font-size: 18px !important; }
+.r-stops button:nth-child(4) { transform: translateX(-82%); } .r-stops button:last-child { transform: translateX(-38%); }
+.r-stops button:hover { color: #ffd19a; text-decoration: underline; text-underline-offset: 5px; }
+.r-walk output { font: 900 30px/1 var(--heavy); letter-spacing: -.03em; font-variant-numeric: tabular-nums; min-width: 2.7em; text-align: right; }
+@media (max-width: 1240px) { .r-stops button:nth-child(even) { display: none; } }
+@media (max-width: 820px) { .r-walk { right: 0; bottom: auto; top: var(--top); gap: 14px; padding: 6px var(--gap) 40px; background: linear-gradient(rgb(8 16 11 / .9) 45%, transparent); } .r-track { height: 28px; margin: 0 8px; } .r-stops { display: none; } .r-walk output { font-size: 24px; } }

@@ -1,0 +1,7 @@
+node_modules
+dist
+entrega
+.env*
+*.local
+.vercel
+tools/blender/texturas

@@ -1,0 +1,33 @@
+{
+  "name": "@ferchx/reset-seat-map",
+  "version": "0.1.0",
+  "description": "Mapa 3D interactivo para vender las mesas de RESET 2027",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "FerchX <contacto@ferchx.com> (https://ferchx.com)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:lib": "tsc --noEmit && vite build --config vite.lib.config.ts",
+    "build:html": "node tools/single-file.mjs",
+    "deploy": "npm run build && node -e \"fs.copyFileSync('cloudflare/_headers','dist/_headers')\" && wrangler pages deploy dist --project-name reset-mapa-mesas --branch main"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^6.0.1",
+    "@fontsource/work-sans": "^6.0.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
